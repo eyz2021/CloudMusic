@@ -1,0 +1,16 @@
+[
+{
+  "modid": "cn.eyz2021.cloudmusic",
+  "name": "CloudMusic",
+  "description": "A Minecraft mod that brings cloud music to your game.",
+  "version": "${version}",
+  "mcversion": "${mcversion}",
+  "url": "https://cloudmusic.eyz2021.cn",
+  "updateUrl": "https://cloudmusic.eyz2021.cn",
+  "authorList": ["eyz2021"],
+  "credits": "",
+  "logoFile": "",
+  "screenshots": [],
+  "dependencies": []
+}
+]

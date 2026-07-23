@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew build *)",
+      "Bash(jar tf *)",
+      "Bash(./gradlew fatJar)",
+      "Bash(jar xf *)",
+      "Bash(mv \"com/cloudmusic/mod/gui/GuiNCM.java\" \"src/main/java/com/cloudmusic/mod/gui/GuiNCM.java\")",
+      "Bash(cp \"D:/MC/mods/forge-1.8.9-11.15.1.2318-1.8.9-mdk/build/sources/main/java/com/cloudmusic/mod/gui/GuiNCM.java\" /tmp/GuiNCM_srg.java)",
+      "Bash(sed -i -e 's/\\\\bfield_146297_k\\\\b/mc/g' -e 's/\\\\bfield_146294_l\\\\b/width/g' -e 's/\\\\bfield_146295_m\\\\b/height/g' -e 's/\\\\bfield_146289_q\\\\b/fontRendererObj/g' -e 's/\\\\bfield_71443_c\\\\b/displayWidth/g' -e 's/\\\\bfield_71440_d\\\\b/displayHeight/g' -e 's/\\\\bfunc_78325_e\\\\b/getScaleFactor/g' -e 's/\\\\bfunc_73876_c\\\\b/updateScreen/g' -e 's/\\\\bfunc_73864_a\\\\b/mouseClicked/g' -e 's/\\\\bfunc_73869_a\\\\b/keyTyped/g' -e 's/\\\\bfunc_147108_a\\\\b/displayGuiScreen/g' -e 's/\\\\bfunc_73734_a\\\\b/drawRect/g' -e 's/\\\\bfunc_146274_d\\\\b/handleMouseInput/g' -e 's/\\\\bfunc_78256_a\\\\b/getStringWidth/g' /tmp/GuiNCM_srg.java)",
+      "Bash(cp /tmp/GuiNCM_srg.java \"D:/MC/mods/forge-1.8.9-11.15.1.2318-1.8.9-mdk/src/main/java/com/cloudmusic/mod/gui/GuiNCM.java\")",
+      "Bash(javap -p -cp \"build/libs/cloudmusic-1.0.jar\" repackage.org.kc7bfi.jflac.FLACDecoder)",
+      "Bash(git init *)",
+      "Bash(git add *)",
+      "Bash(git commit -m 'feat: initial commit — NetEase Cloud Music mod for Forge 1.8.9 *)"
+    ]
+  }
+}

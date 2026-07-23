@@ -1,0 +1,29 @@
+# eclipse
+bin
+*.launch
+.settings
+.metadata
+.classpath
+.project
+
+# idea
+out
+*.ipr
+*.iws
+*.iml
+.idea
+
+# gradle
+build
+.gradle
+
+# other
+eclipse
+run
+MusicCache/
+ImageCache/
+cloudmusic.cookie
+*.log
+
+# reference sources (excluded from main mod)
+参考用源码/
