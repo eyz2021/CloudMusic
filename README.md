@@ -16,6 +16,8 @@ NetEase Cloud Music player integrated into Minecraft.
 - Play modes: sequential, shuffle, repeat-one
 - Search songs in playlist
 
+NetEase Cloud Music API implementation reference: [IzumiiKonata/Deuterium](https://github.com/IzumiiKonata/Deuterium)
+
 ## Build
 
 ```bash
@@ -50,6 +52,8 @@ MIT
 - 桌面歌词控件
 - 播放模式：顺序、随机、单曲循环
 - 歌单内搜索歌曲
+
+网易云 API 实现参考：[IzumiiKonata/Deuterium](https://github.com/IzumiiKonata/Deuterium)
 
 ## 构建
 
