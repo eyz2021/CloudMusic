@@ -4,6 +4,8 @@
 
 # CloudMusic - Minecraft Forge 1.8.9 Mod
 
+> Minecraft 1.7.10 version: [CloudMusic-1.7.10](https://github.com/eyz2021/CloudMusic-1.7.10)
+
 NetEase Cloud Music player integrated into Minecraft.
 
 ## Features
@@ -44,6 +46,8 @@ See [CHANGELOG.md](CHANGELOG.md)
 ---
 
 # CloudMusic - Minecraft Forge 1.8.9 模组
+
+> Minecraft 1.7.10 版本：[CloudMusic-1.7.10](https://github.com/eyz2021/CloudMusic-1.7.10)
 
 集成网易云音乐的 Minecraft 模组。
 
