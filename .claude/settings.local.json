@@ -18,7 +18,9 @@
       "Bash(git config *)",
       "Bash(git rm *)",
       "Bash(git commit *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(./gradlew compileJava)",
+      "Bash(grep -v \"^$\\\\|^$\\\\|warning\\\\|警告\\\\|注\")"
     ]
   }
 }

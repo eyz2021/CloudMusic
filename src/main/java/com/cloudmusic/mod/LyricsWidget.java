@@ -30,6 +30,7 @@ public class LyricsWidget {
 
     public void render(int screenWidth, int screenHeight) {
         NCMPlayer player = NCMPlayer.getInstance();
+        if (!Config.lyricsVisible) return;
         Music song = player.currentlyPlaying;
         if (song == null) return;
 

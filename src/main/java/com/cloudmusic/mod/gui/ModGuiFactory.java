@@ -57,8 +57,8 @@ public class ModGuiFactory implements IModGuiFactory {
             list.add(new ConfigElement(cfg.get("general", "lyricsBold", true,
                     "Use bold font for desktop lyrics.")));
 
-            list.add(new ConfigElement(cfg.get("general", "lyricsCurrentColor", "55FF55",
-                    "Current lyric line color (hex RRGGBB, e.g. 55FF55 for green).")));
+            list.add(new ConfigElement(cfg.get("general", "lyricsCurrentColor", "66CCFF",
+                    "Current lyric line color (hex RRGGBB, e.g. 66CCFF for green).")));
 
             list.add(new ConfigElement(cfg.get("general", "lyricsNextColor", "44FFFFFF",
                     "Next lyric line color (hex AARRGGBB, e.g. 44FFFFFF for white-transparent).")));

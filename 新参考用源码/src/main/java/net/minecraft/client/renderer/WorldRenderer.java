@@ -1,0 +1,902 @@
+package net.minecraft.client.renderer;
+
+import com.google.common.primitives.Floats;
+import lombok.Getter;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.client.renderer.vertex.VertexFormatElement;
+import net.minecraft.src.Config;
+import net.minecraft.util.BlockPos;
+import net.minecraft.util.EnumWorldBlockLayer;
+import net.minecraft.util.MathHelper;
+import net.optifine.SmartAnimations;
+import net.optifine.render.RenderEnv;
+import net.optifine.shaders.SVertexBuilder;
+import net.optifine.util.TextureUtils;
+import org.lwjgl.opengl.GL11;
+import tritium.utils.logging.LogManager;
+import org.apache.logging.log4j.Logger;
+import tritium.utils.other.MemoryTracker;
+
+import java.nio.*;
+import java.util.Arrays;
+import java.util.BitSet;
+
+public class WorldRenderer {
+
+    private final Logger logger = LogManager.getLogger("WorldRenderer");
+    private ByteBuffer byteBuffer;
+    public IntBuffer rawIntBuffer;
+    private ShortBuffer rawShortBuffer;
+    public FloatBuffer rawFloatBuffer;
+    public int vertexCount;
+    private VertexFormatElement vertexFormatElement;
+    private int vertexFormatIndex;
+
+    /**
+     * None
+     */
+    public boolean noColor;
+    public int drawMode;
+    @Getter
+    private double xOffset;
+    @Getter
+    private double yOffset;
+    @Getter
+    private double zOffset;
+    @Getter
+    private VertexFormat vertexFormat;
+    @Getter
+    private boolean isDrawing;
+    @Getter
+    private EnumWorldBlockLayer blockLayer = null;
+    private boolean[] drawnIcons = new boolean[256];
+    private TextureAtlasSprite[] quadSprites = null;
+    private TextureAtlasSprite[] quadSpritesPrev = null;
+    private TextureAtlasSprite quadSprite = null;
+    public SVertexBuilder sVertexBuilder;
+    public RenderEnv renderEnv = null;
+    public BitSet animatedSprites = null;
+    public BitSet animatedSpritesCached = new BitSet();
+    private boolean modeTriangles = false;
+    private ByteBuffer byteBufferTriangles;
+
+    public WorldRenderer(int bufferSizeIn) {
+        this.byteBuffer = MemoryTracker.memAlloc(bufferSizeIn * 4); // 4 bytes per int
+        this.rawIntBuffer = this.byteBuffer.asIntBuffer();
+        this.rawShortBuffer = this.byteBuffer.asShortBuffer();
+        this.rawFloatBuffer = this.byteBuffer.asFloatBuffer();
+        SVertexBuilder.initVertexBuilder(this);
+    }
+
+    /**
+     * @param growSize needed size to grow (in ints)
+     */
+    private void growBuffer(int growSize) {
+        if (growSize > this.rawIntBuffer.remaining()) {
+            int i = this.byteBuffer.capacity();
+            int j = i % 2097152;
+            int k = j + (((this.rawIntBuffer.position() + growSize) * 4 - j) / 2097152 + 1) * 2097152;
+            logger.warn("Needed to grow BufferBuilder buffer: Old size {} bytes, new size {} bytes.", i, k);
+            int l = this.rawIntBuffer.position();
+            ByteBuffer bytebuffer = MemoryTracker.memAlloc(k);
+            this.byteBuffer.position(0);
+            bytebuffer.put(this.byteBuffer);
+            bytebuffer.rewind();
+            MemoryTracker.memFree(this.byteBuffer);
+            this.byteBuffer = bytebuffer;
+            this.rawFloatBuffer = this.byteBuffer.asFloatBuffer();
+            this.rawIntBuffer = this.byteBuffer.asIntBuffer();
+            this.rawIntBuffer.position(l);
+            this.rawShortBuffer = this.byteBuffer.asShortBuffer();
+            this.rawShortBuffer.position(l << 1);
+
+            if (this.quadSprites != null) {
+                TextureAtlasSprite[] atextureatlassprite = this.quadSprites;
+                int i1 = this.getBufferQuadSize();
+                this.quadSprites = new TextureAtlasSprite[i1];
+                System.arraycopy(atextureatlassprite, 0, this.quadSprites, 0, Math.min(atextureatlassprite.length, this.quadSprites.length));
+                this.quadSpritesPrev = null;
+            }
+        }
+    }
+
+    public void sortVertexData(float x, float y, float z) {
+        int i = this.vertexCount / 4;
+        final float[] afloat = new float[i];
+
+        for (int j = 0; j < i; ++j) {
+            afloat[j] = getDistanceSq(this.rawFloatBuffer, (float) ((double) x + this.xOffset), (float) ((double) y + this.yOffset), (float) ((double) z + this.zOffset), this.vertexFormat.getIntegerSize(), j * this.vertexFormat.getSize());
+        }
+
+        Integer[] ainteger = new Integer[i];
+
+        for (int k = 0; k < ainteger.length; ++k) {
+            ainteger[k] = k;
+        }
+
+        Arrays.sort(ainteger, (idxA, idxB) -> Floats.compare(afloat[idxB], afloat[idxA]));
+        BitSet bitset = new BitSet();
+        int l = this.vertexFormat.getSize();
+        int[] aint = new int[l];
+
+        for (int outerIndex = 0; (outerIndex = bitset.nextClearBit(outerIndex)) < ainteger.length; ++outerIndex) {
+            int targetIndex = ainteger[outerIndex];
+
+            if (targetIndex != outerIndex) {
+                this.rawIntBuffer.limit(targetIndex * l + l);
+                this.rawIntBuffer.position(targetIndex * l);
+                this.rawIntBuffer.get(aint);
+                int currIndex = targetIndex;
+
+                for (int nextIndex = ainteger[targetIndex]; currIndex != outerIndex; nextIndex = ainteger[nextIndex]) {
+                    this.rawIntBuffer.limit(nextIndex * l + l);
+                    this.rawIntBuffer.position(nextIndex * l);
+                    IntBuffer intbuffer = this.rawIntBuffer.slice();
+                    this.rawIntBuffer.limit(currIndex * l + l);
+                    this.rawIntBuffer.position(currIndex * l);
+                    this.rawIntBuffer.put(intbuffer);
+                    bitset.set(currIndex);
+                    currIndex = nextIndex;
+                }
+
+                this.rawIntBuffer.limit(outerIndex * l + l);
+                this.rawIntBuffer.position(outerIndex * l);
+                this.rawIntBuffer.put(aint);
+            }
+
+            bitset.set(outerIndex);
+        }
+
+        this.rawIntBuffer.limit(this.rawIntBuffer.capacity());
+        this.rawIntBuffer.position(this.getBufferSize());
+
+        if (this.quadSprites != null) {
+            TextureAtlasSprite[] atextureatlassprite = new TextureAtlasSprite[this.vertexCount / 4];
+
+            for (int j2 = 0; j2 < ainteger.length; ++j2) {
+                int k2 = ainteger[j2];
+                atextureatlassprite[j2] = this.quadSprites[k2];
+            }
+
+            System.arraycopy(atextureatlassprite, 0, this.quadSprites, 0, atextureatlassprite.length);
+        }
+    }
+
+    public WorldRenderer.State getVertexState() {
+        this.rawIntBuffer.rewind();
+        int i = this.getBufferSize();
+        this.rawIntBuffer.limit(i);
+        int[] aint = new int[i];
+        this.rawIntBuffer.get(aint);
+        this.rawIntBuffer.limit(this.rawIntBuffer.capacity());
+        this.rawIntBuffer.position(i);
+        TextureAtlasSprite[] atextureatlassprite = null;
+
+        if (this.quadSprites != null) {
+            int j = this.vertexCount / 4;
+            atextureatlassprite = new TextureAtlasSprite[j];
+            System.arraycopy(this.quadSprites, 0, atextureatlassprite, 0, j);
+        }
+
+        return new State(aint, new VertexFormat(this.vertexFormat), atextureatlassprite);
+    }
+
+    public int getBufferSize() {
+        return this.vertexCount * this.vertexFormat.getIntegerSize();
+    }
+
+    private static float getDistanceSq(FloatBuffer buffer, float x, float y, float z, int stride, int index) {
+        float f = buffer.get(index);
+        float f1 = buffer.get(index + 1);
+        float f2 = buffer.get(index + 2);
+        float f3 = buffer.get(index + stride);
+        float f4 = buffer.get(index + stride + 1);
+        float f5 = buffer.get(index + stride + 2);
+        float f6 = buffer.get(index + stride * 2);
+        float f7 = buffer.get(index + stride * 2 + 1);
+        float f8 = buffer.get(index + stride * 2 + 2);
+        float f9 = buffer.get(index + stride * 3);
+        float f10 = buffer.get(index + stride * 3 + 1);
+        float f11 = buffer.get(index + stride * 3 + 2);
+        float f12 = (f + f3 + f6 + f9) * 0.25F - x;
+        float f13 = (f1 + f4 + f7 + f10) * 0.25F - y;
+        float f14 = (f2 + f5 + f8 + f11) * 0.25F - z;
+        return f12 * f12 + f13 * f13 + f14 * f14;
+    }
+
+    final VertexFormat vfmt = new VertexFormat();
+
+    public void setVertexState(WorldRenderer.State state) {
+        this.rawIntBuffer.clear();
+        this.growBuffer(state.getRawBuffer().length);
+        this.rawIntBuffer.put(state.getRawBuffer());
+        this.vertexCount = state.getVertexCount();
+        vfmt.clear();
+        vfmt.deepCopy(state.getVertexFormat());
+        this.vertexFormat = vfmt;
+
+        if (state.stateQuadSprites != null) {
+            if (this.quadSprites == null) {
+                this.quadSprites = this.quadSpritesPrev;
+            }
+
+            if (this.quadSprites == null || this.quadSprites.length < this.getBufferQuadSize()) {
+                this.quadSprites = new TextureAtlasSprite[this.getBufferQuadSize()];
+            }
+
+            TextureAtlasSprite[] atextureatlassprite = state.stateQuadSprites;
+            System.arraycopy(atextureatlassprite, 0, this.quadSprites, 0, atextureatlassprite.length);
+        } else {
+            if (this.quadSprites != null) {
+                this.quadSpritesPrev = this.quadSprites;
+            }
+
+            this.quadSprites = null;
+        }
+    }
+
+    public void reset() {
+        this.vertexCount = 0;
+        this.vertexFormatElement = null;
+        this.vertexFormatIndex = 0;
+        this.quadSprite = null;
+
+        if (SmartAnimations.isActive()) {
+            if (this.animatedSprites == null) {
+                this.animatedSprites = this.animatedSpritesCached;
+            }
+
+            this.animatedSprites.clear();
+        } else if (this.animatedSprites != null) {
+            this.animatedSprites = null;
+        }
+
+        this.modeTriangles = false;
+
+        MemoryTracker.memFree(byteBufferTriangles);
+        byteBufferTriangles = null;
+    }
+
+    public void begin(int glMode, VertexFormat format) {
+
+        if (this.isDrawing) {
+            throw new IllegalStateException("Already building!");
+        } else {
+            this.isDrawing = true;
+            this.reset();
+            this.drawMode = glMode;
+            this.vertexFormat = format;
+            this.vertexFormatElement = format.getElement(this.vertexFormatIndex);
+            this.noColor = false;
+            this.byteBuffer.limit(this.byteBuffer.capacity());
+
+            if (Config.isShaders()) {
+                SVertexBuilder.endSetVertexFormat(this);
+            }
+
+            if (Config.isMultiTexture()) {
+                if (this.blockLayer != null) {
+                    if (this.quadSprites == null) {
+                        this.quadSprites = this.quadSpritesPrev;
+                    }
+
+                    if (this.quadSprites == null || this.quadSprites.length < this.getBufferQuadSize()) {
+                        this.quadSprites = new TextureAtlasSprite[this.getBufferQuadSize()];
+                    }
+                }
+            } else {
+                if (this.quadSprites != null) {
+                    this.quadSpritesPrev = this.quadSprites;
+                }
+
+                this.quadSprites = null;
+            }
+        }
+    }
+
+    public WorldRenderer tex(double u, double v) {
+        if (this.quadSprite != null && this.quadSprites != null) {
+            u = this.quadSprite.toSingleU((float) u);
+            v = this.quadSprite.toSingleV((float) v);
+            this.quadSprites[this.vertexCount / 4] = this.quadSprite;
+        }
+
+        int i = this.vertexCount * this.vertexFormat.getSize() + this.vertexFormat.getOffset(this.vertexFormatIndex);
+
+        switch (this.vertexFormatElement.getType()) {
+            case FLOAT:
+                this.byteBuffer.putFloat(i, (float) u);
+                this.byteBuffer.putFloat(i + 4, (float) v);
+                break;
+
+            case UINT:
+            case INT:
+                this.byteBuffer.putInt(i, (int) u);
+                this.byteBuffer.putInt(i + 4, (int) v);
+                break;
+
+            case USHORT:
+            case SHORT:
+                this.byteBuffer.putShort(i, (short) ((int) v));
+                this.byteBuffer.putShort(i + 2, (short) ((int) u));
+                break;
+
+            case UBYTE:
+            case BYTE:
+                this.byteBuffer.put(i, (byte) ((int) v));
+                this.byteBuffer.put(i + 1, (byte) ((int) u));
+        }
+
+        this.nextVertexFormatIndex();
+        return this;
+    }
+
+    public WorldRenderer lightmap(int p_181671_1_, int p_181671_2_) {
+        int i = this.vertexCount * this.vertexFormat.getSize() + this.vertexFormat.getOffset(this.vertexFormatIndex);
+
+        switch (this.vertexFormatElement.getType()) {
+            case FLOAT:
+                this.byteBuffer.putFloat(i, (float) p_181671_1_);
+                this.byteBuffer.putFloat(i + 4, (float) p_181671_2_);
+                break;
+
+            case UINT:
+            case INT:
+                this.byteBuffer.putInt(i, p_181671_1_);
+                this.byteBuffer.putInt(i + 4, p_181671_2_);
+                break;
+
+            case USHORT:
+            case SHORT:
+                this.byteBuffer.putShort(i, (short) p_181671_2_);
+                this.byteBuffer.putShort(i + 2, (short) p_181671_1_);
+                break;
+
+            case UBYTE:
+            case BYTE:
+                this.byteBuffer.put(i, (byte) p_181671_2_);
+                this.byteBuffer.put(i + 1, (byte) p_181671_1_);
+        }
+
+        this.nextVertexFormatIndex();
+        return this;
+    }
+
+    public void putBrightness4(int bright0, int bright1, int bright2, int bright3) {
+        int i = (this.vertexCount - 4) * this.vertexFormat.getIntegerSize() + this.vertexFormat.getUvOffsetById(1) / 4;
+        int j = this.vertexFormat.getSize() >> 2;
+        this.rawIntBuffer.put(i, bright0);
+        this.rawIntBuffer.put(i + j, bright1);
+        this.rawIntBuffer.put(i + j * 2, bright2);
+        this.rawIntBuffer.put(i + j * 3, bright3);
+    }
+
+    public void putPosition(double x, double y, double z) {
+        int i = this.vertexFormat.getIntegerSize();
+        int j = (this.vertexCount - 4) * i;
+
+        for (int k = 0; k < 4; ++k) {
+            int l = j + k * i;
+            int i1 = l + 1;
+            int j1 = i1 + 1;
+            this.rawIntBuffer.put(l, Float.floatToRawIntBits((float) (x + this.xOffset) + Float.intBitsToFloat(this.rawIntBuffer.get(l))));
+            this.rawIntBuffer.put(i1, Float.floatToRawIntBits((float) (y + this.yOffset) + Float.intBitsToFloat(this.rawIntBuffer.get(i1))));
+            this.rawIntBuffer.put(j1, Float.floatToRawIntBits((float) (z + this.zOffset) + Float.intBitsToFloat(this.rawIntBuffer.get(j1))));
+        }
+    }
+
+    /**
+     * Takes in the pass the call list is being requested for. Args: renderPass
+     */
+    public int getColorIndex(int vertexIndex) {
+        return ((this.vertexCount - vertexIndex) * this.vertexFormat.getSize() + this.vertexFormat.getColorOffset()) / 4;
+    }
+
+    public void putColorMultiplier(float red, float green, float blue, int vertexIndex) {
+        int i = this.getColorIndex(vertexIndex);
+        int j = -1;
+
+        if (!this.noColor) {
+            j = this.rawIntBuffer.get(i);
+
+            if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+                int k = (int) ((float) (j & 255) * red);
+                int l = (int) ((float) (j >> 8 & 255) * green);
+                int i1 = (int) ((float) (j >> 16 & 255) * blue);
+                j = j & -16777216;
+                j = j | i1 << 16 | l << 8 | k;
+            } else {
+                int j1 = (int) ((float) (j >> 24 & 255) * red);
+                int k1 = (int) ((float) (j >> 16 & 255) * green);
+                int l1 = (int) ((float) (j >> 8 & 255) * blue);
+                j = j & 255;
+                j = j | j1 << 24 | k1 << 16 | l1 << 8;
+            }
+        }
+
+        this.rawIntBuffer.put(i, j);
+    }
+
+    public void putColor(int argb, int vertexIndex) {
+        int i = this.getColorIndex(vertexIndex);
+        int j = argb >> 16 & 255;
+        int k = argb >> 8 & 255;
+        int l = argb & 255;
+        int i1 = argb >> 24 & 255;
+        this.putColorRGBA(i, j, k, l, i1);
+    }
+
+    public void putColorRGB_F(float red, float green, float blue, int vertexIndex) {
+        int i = this.getColorIndex(vertexIndex);
+        int j = MathHelper.clamp_int((int) (red * 255.0F), 0, 255);
+        int k = MathHelper.clamp_int((int) (green * 255.0F), 0, 255);
+        int l = MathHelper.clamp_int((int) (blue * 255.0F), 0, 255);
+        this.putColorRGBA(i, j, k, l, 255);
+    }
+
+    public void putColorRGBA(int index, int red, int green, int blue, int alpha) {
+        if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+            this.rawIntBuffer.put(index, alpha << 24 | blue << 16 | green << 8 | red);
+        } else {
+            this.rawIntBuffer.put(index, red << 24 | green << 16 | blue << 8 | alpha);
+        }
+    }
+
+    /**
+     * Disables color processing.
+     */
+    public void noColor() {
+        this.noColor = true;
+    }
+
+    public WorldRenderer color(float red, float green, float blue, float alpha) {
+        return this.color((int) (red * 255.0F), (int) (green * 255.0F), (int) (blue * 255.0F), (int) (alpha * 255.0F));
+    }
+
+    public WorldRenderer color(int red, int green, int blue, int alpha) {
+        if (!this.noColor) {
+            int i = this.vertexCount * this.vertexFormat.getSize() + this.vertexFormat.getOffset(this.vertexFormatIndex);
+
+            switch (this.vertexFormatElement.getType()) {
+                case FLOAT:
+                    this.byteBuffer.putFloat(i, (float) red / 255.0F);
+                    this.byteBuffer.putFloat(i + 4, (float) green / 255.0F);
+                    this.byteBuffer.putFloat(i + 8, (float) blue / 255.0F);
+                    this.byteBuffer.putFloat(i + 12, (float) alpha / 255.0F);
+                    break;
+
+                case UINT:
+                case INT:
+                    this.byteBuffer.putFloat(i, (float) red);
+                    this.byteBuffer.putFloat(i + 4, (float) green);
+                    this.byteBuffer.putFloat(i + 8, (float) blue);
+                    this.byteBuffer.putFloat(i + 12, (float) alpha);
+                    break;
+
+                case USHORT:
+                case SHORT:
+                    this.byteBuffer.putShort(i, (short) red);
+                    this.byteBuffer.putShort(i + 2, (short) green);
+                    this.byteBuffer.putShort(i + 4, (short) blue);
+                    this.byteBuffer.putShort(i + 6, (short) alpha);
+                    break;
+
+                case UBYTE:
+                case BYTE:
+                    if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+                        this.byteBuffer.put(i, (byte) red);
+                        this.byteBuffer.put(i + 1, (byte) green);
+                        this.byteBuffer.put(i + 2, (byte) blue);
+                        this.byteBuffer.put(i + 3, (byte) alpha);
+                    } else {
+                        this.byteBuffer.put(i, (byte) alpha);
+                        this.byteBuffer.put(i + 1, (byte) blue);
+                        this.byteBuffer.put(i + 2, (byte) green);
+                        this.byteBuffer.put(i + 3, (byte) red);
+                    }
+            }
+
+            this.nextVertexFormatIndex();
+        }
+        return this;
+    }
+
+    public void addVertexData(int[] vertexData) {
+        if (Config.isShaders()) {
+            SVertexBuilder.beginAddVertexData(this, vertexData);
+        }
+
+        this.growBuffer(vertexData.length);
+        this.rawIntBuffer.position(this.getBufferSize());
+        this.rawIntBuffer.put(vertexData);
+        this.vertexCount += vertexData.length / this.vertexFormat.getIntegerSize();
+
+        if (Config.isShaders()) {
+            SVertexBuilder.endAddVertexData(this);
+        }
+    }
+
+    public void endVertex() {
+        this.rawIntBuffer.position(this.rawIntBuffer.position() + this.vertexFormat.getIntegerSize());
+        ++this.vertexCount;
+        this.growBuffer(this.vertexFormat.getIntegerSize());
+        this.vertexFormatIndex = 0;
+        this.vertexFormatElement = this.vertexFormat.getElement(this.vertexFormatIndex);
+
+        if (Config.isShaders()) {
+            SVertexBuilder.endAddVertex(this);
+        }
+    }
+
+    public WorldRenderer pos(double x, double y, double z) {
+        if (Config.isShaders()) {
+            SVertexBuilder.beginAddVertex(this);
+        }
+
+        int i = this.vertexCount * this.vertexFormat.getSize() + this.vertexFormat.getOffset(this.vertexFormatIndex);
+
+        switch (this.vertexFormatElement.getType()) {
+            case FLOAT:
+                this.byteBuffer.putFloat(i, (float) (x + this.xOffset));
+                this.byteBuffer.putFloat(i + 4, (float) (y + this.yOffset));
+                this.byteBuffer.putFloat(i + 8, (float) (z + this.zOffset));
+                break;
+
+            case UINT:
+            case INT:
+                this.byteBuffer.putInt(i, Float.floatToRawIntBits((float) (x + this.xOffset)));
+                this.byteBuffer.putInt(i + 4, Float.floatToRawIntBits((float) (y + this.yOffset)));
+                this.byteBuffer.putInt(i + 8, Float.floatToRawIntBits((float) (z + this.zOffset)));
+                break;
+
+            case USHORT:
+            case SHORT:
+                this.byteBuffer.putShort(i, (short) ((int) (x + this.xOffset)));
+                this.byteBuffer.putShort(i + 2, (short) ((int) (y + this.yOffset)));
+                this.byteBuffer.putShort(i + 4, (short) ((int) (z + this.zOffset)));
+                break;
+
+            case UBYTE:
+            case BYTE:
+                this.byteBuffer.put(i, (byte) ((int) (x + this.xOffset)));
+                this.byteBuffer.put(i + 1, (byte) ((int) (y + this.yOffset)));
+                this.byteBuffer.put(i + 2, (byte) ((int) (z + this.zOffset)));
+        }
+
+        this.nextVertexFormatIndex();
+        return this;
+    }
+
+    public void putNormal(float x, float y, float z) {
+        int i = (byte) ((int) (x * 127.0F)) & 255;
+        int j = (byte) ((int) (y * 127.0F)) & 255;
+        int k = (byte) ((int) (z * 127.0F)) & 255;
+        int l = i | j << 8 | k << 16;
+        int integerSize = this.vertexFormat.getSize() >> 2;
+        int normalOffset = (this.vertexCount - 4) * integerSize + this.vertexFormat.getNormalOffset() / 4;
+        this.rawIntBuffer.put(normalOffset, l);
+        this.rawIntBuffer.put(normalOffset + integerSize, l);
+        this.rawIntBuffer.put(normalOffset + integerSize * 2, l);
+        this.rawIntBuffer.put(normalOffset + integerSize * 3, l);
+    }
+
+    public void nextVertexFormatIndex() {
+        ++this.vertexFormatIndex;
+        this.vertexFormatIndex %= this.vertexFormat.getElementCount();
+        this.vertexFormatElement = this.vertexFormat.getElement(this.vertexFormatIndex);
+
+        if (this.vertexFormatElement.getUsage() == VertexFormatElement.EnumUsage.PADDING) {
+            this.nextVertexFormatIndex();
+        }
+    }
+
+    public WorldRenderer normal(float p_181663_1_, float p_181663_2_, float p_181663_3_) {
+        int i = this.vertexCount * this.vertexFormat.getSize() + this.vertexFormat.getOffset(this.vertexFormatIndex);
+
+        switch (this.vertexFormatElement.getType()) {
+            case FLOAT:
+                this.byteBuffer.putFloat(i, p_181663_1_);
+                this.byteBuffer.putFloat(i + 4, p_181663_2_);
+                this.byteBuffer.putFloat(i + 8, p_181663_3_);
+                break;
+
+            case UINT:
+            case INT:
+                this.byteBuffer.putInt(i, (int) p_181663_1_);
+                this.byteBuffer.putInt(i + 4, (int) p_181663_2_);
+                this.byteBuffer.putInt(i + 8, (int) p_181663_3_);
+                break;
+
+            case USHORT:
+            case SHORT:
+                this.byteBuffer.putShort(i, (short) ((int) (p_181663_1_ * 32767.0F) & 65535));
+                this.byteBuffer.putShort(i + 2, (short) ((int) (p_181663_2_ * 32767.0F) & 65535));
+                this.byteBuffer.putShort(i + 4, (short) ((int) (p_181663_3_ * 32767.0F) & 65535));
+                break;
+
+            case UBYTE:
+            case BYTE:
+                this.byteBuffer.put(i, (byte) ((int) (p_181663_1_ * 127.0F) & 255));
+                this.byteBuffer.put(i + 1, (byte) ((int) (p_181663_2_ * 127.0F) & 255));
+                this.byteBuffer.put(i + 2, (byte) ((int) (p_181663_3_ * 127.0F) & 255));
+        }
+
+        this.nextVertexFormatIndex();
+        return this;
+    }
+
+    public void setTranslation(double x, double y, double z) {
+        this.xOffset = x;
+        this.yOffset = y;
+        this.zOffset = z;
+    }
+
+    public void finishDrawing() {
+        if (!this.isDrawing) {
+            throw new IllegalStateException("Not building!");
+        } else {
+            this.isDrawing = false;
+            this.byteBuffer.position(0);
+            this.rawIntBuffer.position(0);
+            this.byteBuffer.limit(this.getBufferSize() * 4);
+        }
+    }
+
+    public ByteBuffer getByteBuffer() {
+        return this.modeTriangles ? this.byteBufferTriangles : this.byteBuffer;
+    }
+
+    public int getVertexCount() {
+        return this.modeTriangles ? this.vertexCount / 4 * 6 : this.vertexCount;
+    }
+
+    public int getDrawMode() {
+        return this.modeTriangles ? 4 : this.drawMode;
+    }
+
+    public void putColor4(int argb) {
+        for (int i = 0; i < 4; ++i) {
+            this.putColor(argb, i + 1);
+        }
+    }
+
+    public void putColorRGB_F4(float red, float green, float blue) {
+        for (int i = 0; i < 4; ++i) {
+            this.putColorRGB_F(red, green, blue, i + 1);
+        }
+    }
+
+    public void putSprite(TextureAtlasSprite p_putSprite_1_) {
+        if (this.animatedSprites != null && p_putSprite_1_ != null && p_putSprite_1_.getAnimationIndex() >= 0) {
+            this.animatedSprites.set(p_putSprite_1_.getAnimationIndex());
+        }
+
+        if (this.quadSprites != null) {
+            int i = this.vertexCount / 4;
+            this.quadSprites[i - 1] = p_putSprite_1_;
+        }
+    }
+
+    public void setSprite(TextureAtlasSprite p_setSprite_1_) {
+        if (this.animatedSprites != null && p_setSprite_1_ != null && p_setSprite_1_.getAnimationIndex() >= 0) {
+            this.animatedSprites.set(p_setSprite_1_.getAnimationIndex());
+        }
+
+        if (this.quadSprites != null) {
+            this.quadSprite = p_setSprite_1_;
+        }
+    }
+
+    public boolean isMultiTexture() {
+        return this.quadSprites != null;
+    }
+
+    public void drawMultiTexture() {
+        if (this.quadSprites != null) {
+            int i = Config.getMinecraft().getTextureMapBlocks().getCountRegisteredSprites();
+
+            if (this.drawnIcons.length <= i) {
+                this.drawnIcons = new boolean[i + 1];
+            }
+
+            Arrays.fill(this.drawnIcons, false);
+            int k = -1;
+            int l = this.vertexCount / 4;
+
+            for (int i1 = 0; i1 < l; ++i1) {
+                TextureAtlasSprite textureatlassprite = this.quadSprites[i1];
+
+                if (textureatlassprite != null) {
+                    int j1 = textureatlassprite.getIndexInMap();
+
+                    if (!this.drawnIcons[j1]) {
+                        if (textureatlassprite == TextureUtils.iconGrassSideOverlay) {
+                            if (k < 0) {
+                                k = i1;
+                            }
+                        } else {
+                            i1 = this.drawForIcon(textureatlassprite, i1) - 1;
+
+                            if (this.blockLayer != EnumWorldBlockLayer.TRANSLUCENT) {
+                                this.drawnIcons[j1] = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (k >= 0) {
+                this.drawForIcon(TextureUtils.iconGrassSideOverlay, k);
+            }
+        }
+    }
+
+    private int drawForIcon(TextureAtlasSprite p_drawForIcon_1_, int p_drawForIcon_2_) {
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, p_drawForIcon_1_.glSpriteTextureId);
+        int i = -1;
+        int j = -1;
+        int k = this.vertexCount / 4;
+
+        for (int l = p_drawForIcon_2_; l < k; ++l) {
+            TextureAtlasSprite textureatlassprite = this.quadSprites[l];
+
+            if (textureatlassprite == p_drawForIcon_1_) {
+                if (j < 0) {
+                    j = l;
+                }
+            } else if (j >= 0) {
+                this.draw(j, l);
+
+                if (this.blockLayer == EnumWorldBlockLayer.TRANSLUCENT) {
+                    return l;
+                }
+
+                j = -1;
+
+                if (i < 0) {
+                    i = l;
+                }
+            }
+        }
+
+        if (j >= 0) {
+            this.draw(j, k);
+        }
+
+        if (i < 0) {
+            i = k;
+        }
+
+        return i;
+    }
+
+    public void draw(int p_draw_1_, int p_draw_2_) {
+        int i = p_draw_2_ - p_draw_1_;
+
+        if (i > 0) {
+            int j = p_draw_1_ * 4;
+            int k = i * 4;
+            GL11.glDrawArrays(this.drawMode, j, k);
+        }
+    }
+
+    public void setBlockLayer(EnumWorldBlockLayer p_setBlockLayer_1_) {
+        this.blockLayer = p_setBlockLayer_1_;
+
+        if (p_setBlockLayer_1_ == null) {
+            if (this.quadSprites != null) {
+                this.quadSpritesPrev = this.quadSprites;
+            }
+
+            this.quadSprites = null;
+            this.quadSprite = null;
+        }
+    }
+
+    public int getBufferQuadSize() {
+        return this.rawIntBuffer.capacity() * 4 / (this.vertexFormat.getIntegerSize() * 4);
+    }
+
+    public RenderEnv getRenderEnv(IBlockState p_getRenderEnv_1_, BlockPos p_getRenderEnv_2_) {
+        if (this.renderEnv == null) {
+            this.renderEnv = new RenderEnv(p_getRenderEnv_1_, p_getRenderEnv_2_);
+        } else {
+            this.renderEnv.reset(p_getRenderEnv_1_, p_getRenderEnv_2_);
+        }
+        return this.renderEnv;
+    }
+
+    public void putColorMultiplierRgba(float p_putColorMultiplierRgba_1_, float p_putColorMultiplierRgba_2_, float p_putColorMultiplierRgba_3_, float p_putColorMultiplierRgba_4_, int p_putColorMultiplierRgba_5_) {
+        int i = this.getColorIndex(p_putColorMultiplierRgba_5_);
+        int j = -1;
+
+        if (!this.noColor) {
+            j = this.rawIntBuffer.get(i);
+
+            if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+                int k = (int) ((float) (j & 255) * p_putColorMultiplierRgba_1_);
+                int l = (int) ((float) (j >> 8 & 255) * p_putColorMultiplierRgba_2_);
+                int i1 = (int) ((float) (j >> 16 & 255) * p_putColorMultiplierRgba_3_);
+                int j1 = (int) ((float) (j >> 24 & 255) * p_putColorMultiplierRgba_4_);
+                j = j1 << 24 | i1 << 16 | l << 8 | k;
+            } else {
+                int k1 = (int) ((float) (j >> 24 & 255) * p_putColorMultiplierRgba_1_);
+                int l1 = (int) ((float) (j >> 16 & 255) * p_putColorMultiplierRgba_2_);
+                int i2 = (int) ((float) (j >> 8 & 255) * p_putColorMultiplierRgba_3_);
+                int j2 = (int) ((float) (j & 255) * p_putColorMultiplierRgba_4_);
+                j = k1 << 24 | l1 << 16 | i2 << 8 | j2;
+            }
+        }
+
+        this.rawIntBuffer.put(i, j);
+    }
+
+    public void quadsToTriangles() {
+        if (this.drawMode == 7) {
+            if (this.byteBufferTriangles == null) {
+                this.byteBufferTriangles = MemoryTracker.memAlloc(this.byteBuffer.capacity() * 2);
+            }
+
+            if (this.byteBufferTriangles.capacity() < this.byteBuffer.capacity() * 2) {
+                this.byteBufferTriangles = MemoryTracker.memAlloc(this.byteBuffer.capacity() * 2);
+            }
+
+            int i = this.vertexFormat.getSize();
+            int j = this.byteBuffer.limit();
+            this.byteBuffer.rewind();
+            this.byteBufferTriangles.clear();
+
+            for (int k = 0; k < this.vertexCount; k += 4) {
+                this.byteBuffer.limit((k + 3) * i);
+                this.byteBuffer.position(k * i);
+                this.byteBufferTriangles.put(this.byteBuffer);
+                this.byteBuffer.limit((k + 1) * i);
+                this.byteBuffer.position(k * i);
+                this.byteBufferTriangles.put(this.byteBuffer);
+                this.byteBuffer.limit((k + 2 + 2) * i);
+                this.byteBuffer.position((k + 2) * i);
+                this.byteBufferTriangles.put(this.byteBuffer);
+            }
+
+            this.byteBuffer.limit(j);
+            this.byteBuffer.rewind();
+            this.byteBufferTriangles.flip();
+            this.modeTriangles = true;
+        }
+    }
+
+    public boolean isColorDisabled() {
+        return this.noColor;
+    }
+
+    public static class State {
+        private final int[] stateRawBuffer;
+        private final VertexFormat stateVertexFormat;
+        private TextureAtlasSprite[] stateQuadSprites;
+
+        public State(int[] rawBuffer, VertexFormat vertexFormat, TextureAtlasSprite[] quadSprites) {
+            this.stateRawBuffer = rawBuffer;
+            this.stateVertexFormat = vertexFormat;
+            this.stateQuadSprites = quadSprites;
+        }
+
+        public State(int[] buffer, VertexFormat format) {
+            this.stateRawBuffer = buffer;
+            this.stateVertexFormat = format;
+        }
+
+        public int[] getRawBuffer() {
+            return this.stateRawBuffer;
+        }
+
+        public int getVertexCount() {
+            return this.stateRawBuffer.length / this.stateVertexFormat.getIntegerSize();
+        }
+
+        public VertexFormat getVertexFormat() {
+            return this.stateVertexFormat;
+        }
+    }
+}

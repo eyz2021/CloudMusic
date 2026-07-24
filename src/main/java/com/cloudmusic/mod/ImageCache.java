@@ -28,10 +28,12 @@ public class ImageCache {
         // Try disk cache first
         if (cacheFile.exists()) {
             try {
-                return ImageIO.read(cacheFile);
-            } catch (IOException ignored) {
-                cacheFile.delete(); // corrupt, re-download
+                BufferedImage cached = ImageIO.read(cacheFile);
+                if (cached != null) return cached;
+            } catch (Exception ignored) {
+                // Corrupted PNG (IndexOutOfBoundsException etc.) — delete and re-download
             }
+            cacheFile.delete();
         }
         // Download and cache
         BufferedImage img = download(urlStr);
@@ -59,9 +61,17 @@ public class ImageCache {
 
     private static void saveToDisk(BufferedImage img, File dest) {
         if (!CACHE_DIR.exists()) CACHE_DIR.mkdirs();
+        // Atomic write: write to temp file then rename — prevents partial files on crash
+        File tmp = new File(dest.getAbsolutePath() + ".tmp");
         try {
-            ImageIO.write(img, "png", dest);
-        } catch (IOException ignored) {}
+            ImageIO.write(img, "png", tmp);
+            if (tmp.exists() && tmp.length() > 0) {
+                dest.delete();
+                tmp.renameTo(dest);
+            }
+        } catch (Exception ignored) {
+            tmp.delete();
+        }
     }
 
     private static File cacheFileFor(String url) {

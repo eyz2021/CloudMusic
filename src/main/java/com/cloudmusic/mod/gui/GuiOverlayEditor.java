@@ -89,6 +89,19 @@ public class GuiOverlayEditor extends GuiScreen {
                 hoverReset ? 0xFF_888888 : 0xFF_555555);
         drawCenteredString(fr, "重置", resetX + resetW / 2, barY + 9, 0xFFFFFF);
 
+        // Toggle: overlay visible
+        int togW = 14, togH = 14, togGap = 6;
+        int tog1X = resetX + resetW + 16;
+        boolean hoverTog1 = mouseX >= tog1X && mouseX <= tog1X + togW && mouseY >= barY + 6 && mouseY <= barY + 6 + togH;
+        drawRect(tog1X, barY + 6, tog1X + togW, barY + 6 + togH, Config.overlayVisible ? 0xFF_55AA55 : 0xFF_555555);
+        drawString(fr, "信息栏", tog1X + togW + 4, barY + 8, Config.overlayVisible ? 0x55FF55 : 0x888888);
+
+        // Toggle: lyrics visible
+        int tog2X = tog1X + togW + 4 + fr.getStringWidth("信息栏") + 16;
+        boolean hoverTog2 = mouseX >= tog2X && mouseX <= tog2X + togW && mouseY >= barY + 6 && mouseY <= barY + 6 + togH;
+        drawRect(tog2X, barY + 6, tog2X + togW, barY + 6 + togH, Config.lyricsVisible ? 0xFF_55AA55 : 0xFF_555555);
+        drawString(fr, "歌词", tog2X + togW + 4, barY + 8, Config.lyricsVisible ? 0x55FF55 : 0x888888);
+
         String info = "信息栏: " + pct(Config.overlayPosX, Config.overlayPosY, Config.overlayScale)
                 + "  歌词: " + pct(Config.lyricsPosX, Config.lyricsPosY, Config.lyricsScale)
                 + "  |  拖拽移动 | 滚轮缩放 | ESC 退出 | 自动保存";
@@ -163,6 +176,18 @@ public class GuiOverlayEditor extends GuiScreen {
         if (mouseX >= resetX && mouseX <= resetX + resetW && mouseY >= barY + 4 && mouseY <= barY + 4 + 20) {
             Config.overlayPosX = 0; Config.overlayPosY = 1; Config.overlayScale = 1;
             Config.lyricsPosX = 0; Config.lyricsPosY = 0.1f; Config.lyricsScale = 1;
+            Config.saveOverlayConfig();
+        }
+        // Toggle buttons
+        int togW = 14, togH = 14;
+        int tog1X = resetX + resetW + 16;
+        if (mouseX >= tog1X && mouseX <= tog1X + togW && mouseY >= barY + 6 && mouseY <= barY + 6 + togH) {
+            Config.overlayVisible = !Config.overlayVisible;
+            Config.saveOverlayConfig();
+        }
+        int tog2X = tog1X + togW + 4 + fontRendererObj.getStringWidth("信息栏") + 16;
+        if (mouseX >= tog2X && mouseX <= tog2X + togW && mouseY >= barY + 6 && mouseY <= barY + 6 + togH) {
+            Config.lyricsVisible = !Config.lyricsVisible;
             Config.saveOverlayConfig();
         }
     }

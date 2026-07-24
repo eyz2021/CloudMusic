@@ -127,9 +127,12 @@ public class AudioPlayer {
     public boolean isFinished() { return finished; }
 
     public float getCurrentTimeMillis() {
+        // Prefer hardware audio position — stays accurate under chunk-loading lag
+        if (flacLine != null && flacLine.isOpen()) {
+            long pos = flacLine.getMicrosecondPosition();
+            if (pos >= 0) return resumeOffsetMs + pos / 1000f;
+        }
         if (playing && !paused) return resumeOffsetMs + (System.currentTimeMillis() - playStartTime);
-        if (flacLine != null && flacLine.isOpen())
-            return flacLine.getMicrosecondPosition() / 1000f;
         return resumeOffsetMs;
     }
 
@@ -277,6 +280,7 @@ public class AudioPlayer {
             }
         }, "AudioPlayer");
         playThread.setDaemon(true);
+        playThread.setPriority(Thread.MAX_PRIORITY); // avoid chunk-loading lag
         playThread.start();
     }
 
@@ -317,14 +321,15 @@ public class AudioPlayer {
             info = new DataLine.Info(SourceDataLine.class, pcmFmt);
         }
         SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
-        line.open(pcmFmt, line.getBufferSize());
+        line.open(pcmFmt, Math.max(line.getBufferSize(), 8192)); // large buffer avoids chunk-load stutter
         applyGain(line, volume);
+        synchronized (lock) {
+            flacLine = line;
+            playStartTime = System.currentTimeMillis();
+        }
         line.start();
 
         try {
-            synchronized (lock) { flacLine = line; }
-            playStartTime = System.currentTimeMillis();
-
             while (!cancelled && !paused && generation == myGen && songId == mySongId) {
                 javazoom.jl.decoder.Header h = bitstream.readFrame();
                 if (h == null) break;
@@ -404,18 +409,17 @@ public class AudioPlayer {
             info = new DataLine.Info(SourceDataLine.class, pcmFmt);
         }
         SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
-        line.open(pcmFmt, line.getBufferSize());
+        line.open(pcmFmt, Math.max(line.getBufferSize(), 8192)); // large buffer avoids chunk-load stutter
         applyGain(line, volume); // apply current volume setting
+        synchronized (lock) {
+            flacLine = line;
+            playStartTime = System.currentTimeMillis();
+        }
+        if (paused || cancelled) { line.close(); rfis.close(); return; }
         line.start();
 
         try {
-            synchronized (lock) {
-                flacLine = line;
-                playStartTime = System.currentTimeMillis();
-            }
-            if (paused || cancelled) { line.close(); rfis.close(); return; }
-
-            while (!cancelled && generation == myGen && songId == mySongId) {
+            while (!cancelled && !paused && generation == myGen && songId == mySongId) {
                 Frame frame = decoder.readNextFrame();
                 if (frame == null || decoder.isEOF()) break;
 

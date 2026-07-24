@@ -83,6 +83,11 @@ public class Config {
         lyricsScale = (float) forgeConfig.get("general", "lyricsScale", 1.0,
                 "Lyrics scale (0.5..2.0).", 0.5, 2.0).getDouble();
 
+        overlayVisible = forgeConfig.get("general", "overlayVisible", true,
+                "Show the music info overlay.").getBoolean();
+        lyricsVisible = forgeConfig.get("general", "lyricsVisible", true,
+                "Show the desktop lyrics widget.").getBoolean();
+
         showToast = forgeConfig.get("general", "showToast", true,
                 "Show toast notification on song change.").getBoolean();
 
@@ -93,7 +98,7 @@ public class Config {
                 "Use bold font for desktop lyrics.").getBoolean();
 
         lyricsCurrentColor = parseHexColor(forgeConfig.get("general", "lyricsCurrentColor",
-                "55FF55", "Current lyric line color (hex RRGGBB).").getString(), 0x55FF55);
+                "66CCFF", "Current lyric line color (hex RRGGBB).").getString(), 0x66CCFF);
 
         lyricsNextColor = parseHexColor(forgeConfig.get("general", "lyricsNextColor",
                 "44FFFFFF", "Next lyric line color (hex AARRGGBB).").getString(), 0x44FFFFFF);
@@ -112,10 +117,12 @@ public class Config {
         }
         guiScale = guiScalePercent / 100.0f;
 
+        overlayVisible = forgeConfig.get("general", "overlayVisible", true).getBoolean();
+        lyricsVisible = forgeConfig.get("general", "lyricsVisible", true).getBoolean();
         showToast = forgeConfig.get("general", "showToast", true).getBoolean();
         lyricsShadow = forgeConfig.get("general", "lyricsShadow", true).getBoolean();
         lyricsBold = forgeConfig.get("general", "lyricsBold", true).getBoolean();
-        lyricsCurrentColor = parseHexColor(forgeConfig.get("general", "lyricsCurrentColor", "55FF55").getString(), 0x55FF55);
+        lyricsCurrentColor = parseHexColor(forgeConfig.get("general", "lyricsCurrentColor", "66CCFF").getString(), 0x66CCFF);
         lyricsNextColor = parseHexColor(forgeConfig.get("general", "lyricsNextColor", "44FFFFFF").getString(), 0x44FFFFFF);
 
         forgeConfig.save();
@@ -129,6 +136,8 @@ public class Config {
         forgeConfig.get("general", "lyricsPosX", 0.0).set((double) lyricsPosX);
         forgeConfig.get("general", "lyricsPosY", 0.1).set((double) lyricsPosY);
         forgeConfig.get("general", "lyricsScale", 1.0).set((double) lyricsScale);
+        forgeConfig.get("general", "overlayVisible", true).set(overlayVisible);
+        forgeConfig.get("general", "lyricsVisible", true).set(lyricsVisible);
         forgeConfig.save();
     }
 
@@ -136,13 +145,17 @@ public class Config {
         return forgeConfig;
     }
 
+    // ===== Visibility =====
+    public static boolean overlayVisible = true;
+    public static boolean lyricsVisible = true;
+
     // ===== Toast / notification =====
     public static boolean showToast = true;
 
     // ===== Lyrics display =====
     public static boolean lyricsShadow = true;
     public static boolean lyricsBold   = true;
-    public static int lyricsCurrentColor = 0x55FF55;  // green (current line)
+    public static int lyricsCurrentColor = 0x66CCFF;  // light-blue (current line)
     public static int lyricsNextColor    = 0x44FFFFFF; // white-transparent (next line)
 
     private static int parseHexColor(String hex, int fallback) {

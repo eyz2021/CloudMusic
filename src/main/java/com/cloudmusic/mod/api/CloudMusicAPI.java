@@ -277,22 +277,87 @@ public class CloudMusicAPI {
         return result;
     }
 
-    /** Parse standard LRC format: [mm:ss.xx]text */
+    /** Parse standard LRC format: [mm:ss.xx]text, handles \r\n and multi-tag lines. */
     private static void parseLrc(String lrc, List<com.cloudmusic.mod.LyricLine> out) {
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile("\\[(\\d{2}):(\\d{2})\\.(\\d{2,3})](.*)");
-        for (String line : lrc.split("\\n")) {
-            java.util.regex.Matcher m = p.matcher(line.trim());
-            if (m.matches()) {
-                long min = Long.parseLong(m.group(1));
-                long sec = Long.parseLong(m.group(2));
-                String msStr = m.group(3);
+        // Match: one or more [mm:ss.xx] tags followed by text (may contain parentheses)
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                "((?:\\[\\d{2}:\\d{2}\\.\\d{2,3}\\])+)(.*)");
+        java.util.regex.Pattern timeP = java.util.regex.Pattern.compile(
+                "\\[(\\d{2}):(\\d{2})\\.(\\d{2,3})\\]");
+        for (String line : lrc.split("\\r?\\n")) {
+            line = line.trim();
+            if (line.isEmpty()) continue;
+            java.util.regex.Matcher m = p.matcher(line);
+            if (!m.matches()) continue;
+            String text = m.group(2).trim();
+            if (text.isEmpty()) continue;
+            java.util.regex.Matcher tm = timeP.matcher(m.group(1));
+            while (tm.find()) {
+                long min = Long.parseLong(tm.group(1));
+                long sec = Long.parseLong(tm.group(2));
+                String msStr = tm.group(3);
                 long ms = Long.parseLong(msStr);
-                if (msStr.length() == 2) ms *= 10; // normalize .xx → milliseconds
-                long time = min * 60000 + sec * 1000 + ms;
-                String text = m.group(4).trim();
-                if (!text.isEmpty()) out.add(new com.cloudmusic.mod.LyricLine(time, text));
+                if (msStr.length() == 2) ms *= 10;
+                out.add(new com.cloudmusic.mod.LyricLine(min * 60000 + sec * 1000 + ms, text));
             }
         }
+    }
+
+    // ==================== Home page (recommendations) ====================
+
+    /** Daily recommended songs ("漫游"). */
+    public static List<Music> recommendSongs() {
+        List<Music> result = new ArrayList<>();
+        try {
+            RequestAnswer ans = RequestUtil.createRequest("/api/v3/discovery/recommend/songs",
+                    null, "weapi", Config.COOKIE);
+            if (ans.getStatus() == 200) {
+                JsonObject json = ans.toJsonObject();
+                if (json.has("data")) {
+                    JsonObject data = json.getAsJsonObject("data");
+                    if (data.has("dailySongs")) {
+                        JsonArray arr = data.getAsJsonArray("dailySongs");
+                        for (JsonElement e : arr)
+                            result.add(GSON.fromJson(e.getAsJsonObject(), Music.class));
+                    }
+                }
+            }
+        } catch (Exception e) { LOG.error("recommendSongs error", e); }
+        return result;
+    }
+
+    /** Daily recommended playlists. */
+    public static List<PlayList> recommendResource() {
+        List<PlayList> result = new ArrayList<>();
+        try {
+            RequestAnswer ans = RequestUtil.createRequest("/api/v1/discovery/recommend/resource",
+                    null, "weapi", Config.COOKIE);
+            if (ans.getStatus() == 200) {
+                JsonObject json = ans.toJsonObject();
+                if (json.has("recommend")) {
+                    JsonArray arr = json.getAsJsonArray("recommend");
+                    for (JsonElement e : arr)
+                        result.add(GSON.fromJson(e.getAsJsonObject(), PlayList.class));
+                }
+            }
+        } catch (Exception e) { LOG.error("recommendResource error", e); }
+        return result;
+    }
+
+    // ==================== Like / unlike ====================
+
+    /** Like or unlike a song. Async fire-and-forget. */
+    public static void likeSong(long id, boolean like) {
+        new Thread(() -> {
+            try {
+                Map<String, Object> data = new HashMap<>();
+                data.put("alg", "itembased");
+                data.put("trackId", id);
+                data.put("like", like);
+                data.put("time", 3);
+                RequestUtil.createRequest("/api/radio/like", data, "weapi", Config.COOKIE);
+            } catch (Exception ignored) {}
+        }, "Like-" + id).start();
     }
 
     // ==================== result type ====================

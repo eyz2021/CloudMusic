@@ -33,6 +33,7 @@ public class MusicInfoOverlay {
     public void render(int screenWidth, int screenHeight) {
         NCMPlayer player = NCMPlayer.getInstance();
 
+        if (!Config.overlayVisible) return;
         if (player.currentlyPlaying == null && player.profile == null) return;
 
         // Compute position from config
@@ -132,7 +133,7 @@ public class MusicInfoOverlay {
 
             String curStr = formatTime(cur);
             String totStr = formatTime(tot);
-            drawScaledString(fr, curStr, progLeft + 2 - (int)(5 * scale), progY - (int)(10 * scale), scale, 0x55FF55, 0);
+            drawScaledString(fr, curStr, progLeft + 2 - (int)(4 * scale), progY - (int)(10 * scale), scale, 0x55FF55, 0);
             // Right-align total time: need to account for scaled width
             int totW = (int)(fr.getStringWidth(totStr) * scale);
             drawScaledString(fr, totStr, progRight - totW - (int)(1 * scale), progY - (int)(10 * scale), scale, 0x888888, 0);

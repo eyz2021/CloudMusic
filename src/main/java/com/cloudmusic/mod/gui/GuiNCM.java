@@ -26,7 +26,6 @@ import java.io.InputStream;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.*;
-import java.util.List;
 /**
 
  * Main NetEase Cloud Music player — login QR integrated directly.
@@ -49,7 +48,7 @@ public class GuiNCM extends GuiScreen {
     private int barY, barH;
 
     // Scroll
-    private int playlistScrollOffset, songScrollOffset;
+    private int playlistScrollOffset, songScrollOffset, homeScrollOffset;
 
     // Scrollbar drag state
     private boolean draggingScrollbar;
@@ -79,6 +78,11 @@ public class GuiNCM extends GuiScreen {
     private boolean songCtxOpen;
     private int songCtxX, songCtxY;
     private Music songCtxTarget;
+
+    // Home page (daily recommendations)
+    private boolean homeActive = true;
+    private boolean homeLoading;
+    private List<Music> homeSongs;
 
     // Search
     private String searchQuery = "";
@@ -440,6 +444,113 @@ public class GuiNCM extends GuiScreen {
                 hover ? 0x55FF55 : 0xAAAAAA);
     }
 
+    // --- Home Page ---
+
+    private void renderHomePage(int mouseX, int mouseY) {
+        // Lazy load
+        if (!homeLoading && homeSongs == null) {
+            homeLoading = true;
+            new Thread(() -> {
+                homeSongs = CloudMusicAPI.recommendSongs();
+                homeLoading = false;
+            }, "Home-Loader").start();
+        }
+
+        int pad = 14, gap = 10;
+        // 3 cards per row, fill available width
+        int cardW = ((contentW - pad * 2) - gap * 2) / 3;
+        int cardH = cardW + 20; // square cover + text
+        int cols = 3;
+        int songRows = (homeSongs != null && !homeSongs.isEmpty())
+                ? (homeSongs.size() + cols - 1) / cols : 0;
+        int titleH = 18;
+        int totalH = titleH + songRows * (cardH + gap);
+        int visibleH = barY - panelY;
+        int maxScroll = Math.max(0, totalH - visibleH + pad);
+        if (homeScrollOffset > maxScroll) homeScrollOffset = maxScroll;
+        if (homeScrollOffset < 0) homeScrollOffset = 0;
+
+        // Clip
+        scissorOn(contentX, panelY, contentW, visibleH);
+
+        int curX = contentX + pad;
+        int curY = panelY + pad - homeScrollOffset;
+
+        // Title
+        fontRendererObj.drawString("§l每日推荐", contentX + pad, curY, 0xFFFFFF);
+        curY += titleH;
+
+        if (homeSongs == null) {
+            fontRendererObj.drawString("加载中...", contentX + pad, curY, 0x888888);
+            scissorOff();
+            return;
+        }
+
+        if (!homeSongs.isEmpty()) {
+            for (Music song : homeSongs) {
+                if (curX + cardW > contentX + contentW - pad) {
+                    curX = contentX + pad;
+                    curY += cardH + gap;
+                }
+                // Skip off-screen cards
+                if (curY + cardH < panelY || curY > barY) { curX += cardW + gap; continue; }
+                boolean hovered = mouseX >= curX && mouseX <= curX + cardW && mouseY >= curY && mouseY <= curY + cardH;
+                drawRect(curX, curY, curX + cardW, curY + cardH, hovered ? 0xFF_3A3A3A : 0xFF_2A2A2A);
+
+                DynamicTexture tex = coverTextures.get(song.id);
+                if (tex != null) {
+                    GlStateManager.bindTexture(tex.getGlTextureId());
+                    GlStateManager.color(1, 1, 1, 1);
+                    drawModalRectWithCustomSizedTexture(curX + 4, curY + 4, 0, 0,
+                            cardW - 8, cardW - 8, cardW - 8, cardW - 8);
+                } else {
+                    drawRect(curX + 4, curY + 4, curX + cardW - 4, curY + cardW - 4, 0xFF_444444);
+                    loadHomeCover(song);
+                }
+
+                String name = fontRendererObj.trimStringToWidth(song.name, cardW - 16);
+                fontRendererObj.drawString(name, curX + 6, curY + cardW + 2, 0xCCCCCC);
+                String artist = fontRendererObj.trimStringToWidth(song.getArtistsName(), cardW - 16);
+                fontRendererObj.drawString(artist, curX + 6, curY + cardW + 12, 0x888888);
+
+                // Like heart — top-left corner of cover, scaled to fill 50x50
+                int heartX = curX + 4, heartY = curY + 4, heartS = 20;
+                boolean hoverHeart = mouseX >= heartX && mouseX <= heartX + heartS && mouseY >= heartY && mouseY <= heartY + heartS;
+                boolean liked = player.likedSongIds.contains(song.id);
+                int heartColor = liked ? 0xFF_FF4444 : (hoverHeart ? 0xFF_996666 : 0x66_444444);
+                GlStateManager.pushMatrix();
+                GlStateManager.translate(heartX + heartS / 2, heartY + heartS / 2, 0);
+                float hScale = heartS / 8f;
+                GlStateManager.scale(hScale, hScale, 1);
+                fontRendererObj.drawString("♥", -4, -4, heartColor);
+                GlStateManager.popMatrix();
+
+                curX += cardW + gap;
+            }
+        }
+
+        if (maxScroll > 0) {
+            drawScrollbar(contentX + contentW - 4, panelY, visibleH,
+                    homeScrollOffset, totalH, visibleH, 2, mouseX, mouseY);
+        }
+
+        scissorOff();
+    }
+
+    private void loadHomeCover(Music song) {
+        if (coverLoading.contains(song.id)) return;
+        coverLoading.add(song.id);
+        new Thread(() -> {
+            try {
+                BufferedImage img = ImageCache.get(song.getCoverUrl(128));
+                if (img != null) pendingCovers.put(song.id, img);
+            } catch (Exception ignored) {} finally {
+                coverLoading.remove(song.id);
+            }
+        }, "HomeCov-" + song.id).start();
+    }
+
+
     // --- Sidebar ---
 
     private void renderSidebar(int mouseX, int mouseY) {
@@ -455,8 +566,9 @@ public class GuiNCM extends GuiScreen {
             else myList.add(pl);
         }
 
-        // SectionEntry: either a title string (section header) or a PlayList item
+        // SectionEntry: either a title string (section header), PlayList item, or "HOME" marker
         List<Object> entries = new ArrayList<>();
+        entries.add("每日推荐");
         if (liked_entry != null) {
             entries.addAll(liked_entry);
         }
@@ -513,10 +625,23 @@ public class GuiNCM extends GuiScreen {
             if (y + h < panelY || y > panelY + panelH) continue;
 
             if (e instanceof String) {
-                // Section header
-                fontRendererObj.drawString("§l" + (String) e, panelX + 8, y + 3, 0x999999);
-                // Divider line BELOW the title
-                drawRect(panelX + 8, y + headerH - 2, panelX + sidebarW - 10, y + headerH - 1, 0x22_FFFFFF);
+                String str = (String) e;
+                if (str.startsWith("每日推荐")) {
+                    // Home entry — clickable
+                    boolean hovered = mouseX >= panelX + 1 && mouseX <= panelX + sidebarW - 1 && mouseY >= y && mouseY < y + h;
+                    boolean selected = homeActive;
+                    if (hovered || selected) {
+                        drawRect(panelX + 1, y, panelX + sidebarW - 1, y + h,
+                                selected ? 0x44_55AA55 : 0x33_FFFFFF);
+                    }
+                    int nameColor = selected ? 0x55FF55 : (hovered ? 0xFFFFFF : 0xCCCCCC);
+                    fontRendererObj.drawString(str, panelX + 10, y + 6, nameColor);
+                } else {
+                    // Section header
+                    fontRendererObj.drawString("§l" + str, panelX + 8, y + 3, 0x999999);
+                    // Divider line BELOW the title
+                    drawRect(panelX + 8, y + headerH - 2, panelX + sidebarW - 10, y + headerH - 1, 0x22_FFFFFF);
+                }
             } else {
                 PlayList pl = (PlayList) e;
                 boolean hovered = mouseX >= panelX + 1 && mouseX <= panelX + sidebarW - 1 && mouseY >= y && mouseY < y + h;
@@ -633,7 +758,15 @@ public class GuiNCM extends GuiScreen {
     private void renderContent(int mouseX, int mouseY) {
         drawRect(contentX, panelY + 1, contentX + contentW, panelY + contentH, 0xFF_1C1C1C);
 
-        List<Music> songs = player.currentSongs;
+        // Snapshot to avoid ConcurrentModificationException from lazy loader
+        List<Music> songs = new ArrayList<>(player.currentSongs);
+
+        // Home page
+        if (homeActive) {
+            renderHomePage(mouseX, mouseY);
+            return;
+        }
+
         long loadingPid = player.loadingPlaylistId;
         boolean isLoadingThis = loadingPid >= 0
                 && player.selectedPlaylist != null
@@ -909,13 +1042,17 @@ public class GuiNCM extends GuiScreen {
         if (target == 0) {
             _sbX0 = x; _sbY0 = y; _sbH0 = height; _sbThumbY0 = thumbY; _sbThumbH0 = thumbH;
             _sbTotal0 = total; _sbVisible0 = visible;
-        } else {
+        } else if (target == 1) {
             _sbX1 = x; _sbY1 = y; _sbH1 = height; _sbThumbY1 = thumbY; _sbThumbH1 = thumbH;
             _sbTotal1 = total; _sbVisible1 = visible;
+        } else {
+            _sbX2 = x; _sbY2 = y; _sbH2 = height; _sbThumbY2 = thumbY; _sbThumbH2 = thumbH;
+            _sbTotal2 = total; _sbVisible2 = visible;
         }
     }
     private int _sbX0, _sbY0, _sbH0, _sbThumbY0, _sbThumbH0, _sbTotal0, _sbVisible0;
     private int _sbX1, _sbY1, _sbH1, _sbThumbY1, _sbThumbH1, _sbTotal1, _sbVisible1;
+    private int _sbX2, _sbY2, _sbH2, _sbThumbY2, _sbThumbH2, _sbTotal2, _sbVisible2;
 
     // ====================== Input ======================
 
@@ -1035,6 +1172,7 @@ public class GuiNCM extends GuiScreen {
         // Click on scrollbar thumb or track → start drag
         if (hitScrollbar(mouseX, mouseY, 0)) { draggingScrollbar = true; dragTarget = 0; dragStartY = mouseY; dragStartOffset = playlistScrollOffset; return; }
         if (hitScrollbar(mouseX, mouseY, 1)) { draggingScrollbar = true; dragTarget = 1; dragStartY = mouseY; dragStartOffset = songScrollOffset; return; }
+        if (hitScrollbar(mouseX, mouseY, 2)) { draggingScrollbar = true; dragTarget = 2; dragStartY = mouseY; dragStartOffset = homeScrollOffset; return; }
 
         if (mouseX >= panelX + 1 && mouseX <= panelX + sidebarW - 1 && mouseY < barY) {
             int topPad = 4, headerH = 20, itemH = 28, innerGap = 2;
@@ -1050,6 +1188,7 @@ public class GuiNCM extends GuiScreen {
                 else myList.add(pl);
             }
             List<Object> entries = new ArrayList<>();
+            entries.add("每日推荐");
             if (liked_entry != null) entries.addAll(liked_entry);
             if (!myList.isEmpty()) { entries.add("我的歌单"); entries.addAll(myList); }
             if (!collectedList.isEmpty()) { entries.add("收藏歌单"); entries.addAll(collectedList); }
@@ -1062,6 +1201,14 @@ public class GuiNCM extends GuiScreen {
 
                 if (e instanceof PlayList && mouseY >= y && mouseY < y + h) {
                     player.loadPlaylistSongs((PlayList) e);
+                    homeActive = false;
+                    songScrollOffset = 0;
+                    searchQuery = "";
+                    searchFocused = false;
+                    return;
+                }
+                if (e instanceof String && ((String) e).startsWith("每日推荐") && mouseY >= y && mouseY < y + h) {
+                    homeActive = true;
                     songScrollOffset = 0;
                     searchQuery = "";
                     searchFocused = false;
@@ -1097,13 +1244,44 @@ public class GuiNCM extends GuiScreen {
             }
         }
 
-        // Content area: click song to play
-        if (mouseX >= contentX && mouseX <= contentX + contentW && mouseY < barY && !player.currentSongs.isEmpty()) {
+        // Home page: click song/playlist card
+        if (homeActive && mouseX >= contentX && mouseX <= contentX + contentW && mouseY < barY) {
+            int pad = 14, gap = 10;
+            int cardW = ((contentW - pad * 2) - gap * 2) / 3;
+            int cardH = cardW + 20;
+            // Check daily songs
+            if (homeSongs != null) {
+                int cx = contentX + pad;
+                int cy = panelY + pad + 18 - homeScrollOffset;
+                for (Music song : homeSongs) {
+                    if (cx + cardW > contentX + contentW - pad) { cx = contentX + pad; cy += cardH + gap; }
+                    if (mouseX >= cx && mouseX <= cx + cardW && mouseY >= cy && mouseY <= cy + cardH) {
+                        // Heart area (top-right corner)
+                        int heartX = cx + 4, heartY = cy + 4, heartW = 20, heartH = 20;
+                        if (mouseX >= heartX && mouseX <= heartX + heartW && mouseY >= heartY && mouseY <= heartY + heartH) {
+                            boolean liked = !player.likedSongIds.contains(song.id);
+                            if (liked) player.likedSongIds.add(song.id);
+                            else player.likedSongIds.remove(song.id);
+                            CloudMusicAPI.likeSong(song.id, liked);
+                            return;
+                        }
+                        player.currentSongs = homeSongs;
+                        player.playSong(homeSongs.indexOf(song));
+                        return;
+                    }
+                    cx += cardW + gap;
+                }
+            }
+        }
+
+        // Content area: click song to play (skip if home is active)
+        if (!homeActive && mouseX >= contentX && mouseX <= contentX + contentW && mouseY < barY && !player.currentSongs.isEmpty()) {
             List<Music> filter;
             if (!searchQuery.isEmpty()) {
                 String q = searchQuery.toLowerCase();
                 filter = new ArrayList<>();
-                for (Music m : player.currentSongs) {
+                List<Music> snapshot = new ArrayList<>(player.currentSongs);
+                for (Music m : snapshot) {
                     if (m.name.toLowerCase().contains(q) || m.getArtistsName().toLowerCase().contains(q))
                         filter.add(m);
                 }
@@ -1160,16 +1338,11 @@ public class GuiNCM extends GuiScreen {
     }
 
     private boolean hitScrollbar(int mx, int my, int target) {
-        int x  = (target == 0) ? _sbX0  : _sbX1;
-        int y  = (target == 0) ? _sbY0  : _sbY1;
-        int h  = (target == 0) ? _sbH0  : _sbH1;
-        int ty = (target == 0) ? _sbThumbY0 : _sbThumbY1;
-        int th = (target == 0) ? _sbThumbH0 : _sbThumbH1;
-        // Hit thumb directly, or hit the track area
-        if (mx >= x && mx <= x + 4 && my >= y && my <= y + h) {
-            return true; // anywhere on the scrollbar track
-        }
-        return false;
+        int x, y, h;
+        if (target == 0)      { x = _sbX0; y = _sbY0; h = _sbH0; }
+        else if (target == 1) { x = _sbX1; y = _sbY1; h = _sbH1; }
+        else                  { x = _sbX2; y = _sbY2; h = _sbH2; }
+        return mx >= x && mx <= x + 4 && my >= y && my <= y + h;
     }
 
     @Override
@@ -1194,11 +1367,14 @@ public class GuiNCM extends GuiScreen {
         }
 
         if (!draggingScrollbar) return;
-        int sbY  = (dragTarget == 0) ? _sbY0  : _sbY1;
-        int sbH  = (dragTarget == 0) ? _sbH0  : _sbH1;
-        int sbTh = (dragTarget == 0) ? _sbThumbH0 : _sbThumbH1;
-        int total = (dragTarget == 0) ? _sbTotal0 : _sbTotal1;
-        int vis   = (dragTarget == 0) ? _sbVisible0 : _sbVisible1;
+        int sbY, sbH, sbTh, total, vis;
+        if (dragTarget == 0) {
+            sbY = _sbY0; sbH = _sbH0; sbTh = _sbThumbH0; total = _sbTotal0; vis = _sbVisible0;
+        } else if (dragTarget == 1) {
+            sbY = _sbY1; sbH = _sbH1; sbTh = _sbThumbH1; total = _sbTotal1; vis = _sbVisible1;
+        } else {
+            sbY = _sbY2; sbH = _sbH2; sbTh = _sbThumbH2; total = _sbTotal2; vis = _sbVisible2;
+        }
         if (total <= vis) return;
 
         int trackH = sbH - sbTh;
@@ -1209,7 +1385,8 @@ public class GuiNCM extends GuiScreen {
         if (newOffset > total - vis) newOffset = total - vis;
 
         if (dragTarget == 0) playlistScrollOffset = newOffset;
-        else songScrollOffset = newOffset;
+        else if (dragTarget == 1) songScrollOffset = newOffset;
+        else homeScrollOffset = newOffset;
     }
 
     @Override
@@ -1229,6 +1406,7 @@ public class GuiNCM extends GuiScreen {
         int mouseX = scaleMouseX(rawX);
         int mouseY = scaleMouseY(rawY);
         if (mouseX <= panelX + sidebarW) playlistScrollOffset -= Integer.signum(dWheel) * 20;
+        else if (homeActive) homeScrollOffset -= Integer.signum(dWheel) * 20;
         else songScrollOffset -= Integer.signum(dWheel) * 6;
     }
 
