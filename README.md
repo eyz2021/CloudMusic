@@ -33,9 +33,13 @@ Output: `build/libs/cloudmusic-1.0-all.jar`
 | N | Open music player |
 | Right Ctrl | Toggle overlay edit mode |
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md)
+
 ## License
 
-MIT
+[GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)
 
 ---
 
@@ -70,6 +74,10 @@ MIT
 | N | 打开音乐播放器 |
 | 右 Ctrl | 切换覆盖层编辑模式 |
 
+## 更新日志
+
+详见 [CHANGELOG.md](CHANGELOG.md)
+
 ## 许可
 
-MIT
+[GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)
